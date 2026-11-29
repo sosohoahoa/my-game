@@ -253,6 +253,13 @@ h1,h2,h3{font-family:var(--font-display);font-weight:400;margin:0;letter-spacing
 /* 챕터 표시 */
 .chapline{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:var(--muted)}
 .chapline b{font-family:var(--font-display);font-weight:400;font-size:18px;color:var(--ink)}
+.difline{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:var(--muted)}
+.difline b{font-family:var(--font-display);font-weight:400;font-size:18px;color:var(--ink);margin-left:4px}
+.difline .btn{width:auto;font-size:14px;padding:6px 14px;box-shadow:0 2px 0 var(--ink)}
+.difinfo{display:flex;flex-direction:column;gap:6px;margin:8px 0 12px;text-align:left}
+.difinfo div{font-size:12px;line-height:1.45;padding:6px 8px;border:1px dashed var(--line);border-radius:4px}
+.difinfo div.cur{border:1.5px solid var(--ink);background:var(--paper2)}
+.difinfo b{font-family:var(--font-display);font-weight:400;font-size:15px}
 .pips{display:flex;gap:5px}
 .pips i{width:20px;height:10px;border:1.5px solid var(--ink);border-radius:2px;background:#fff}
 .pips i.on{background:var(--ink)}
@@ -473,6 +480,7 @@ body.exmode .app>.muted,body.exmode .app>.m-note,body.exmode .app>.top .muted,bo
     </div>
 
     <div class="chapline" id="chap"></div>
+    <div class="difline"><span>난이도 <b id="difName"></b></span><button class="btn ghost" id="difBtn" type="button">변경</button></div>
     <div class="mood-note" id="moodNote"></div>
     <button class="btn" id="start">과제 받기</button>
     <button class="btn ghost" id="toSaves">📁 서류함 · 저장 / 불러오기</button>
@@ -760,7 +768,21 @@ const FAV = ['tea','journal','atlas'];   // 숨은 엔딩에 필요한 니나의
 const SECRET_AFF = 60;                   // 숨은 엔딩에 필요한 최소 호감도
 const REST_LOSS_MIN = 5, REST_LOSS_MAX = 8;    // 휴식 중 니나에게 들켰을 때 깎이는 호감도(정수 랜덤)
 const CATCH_AT_0 = 0.80, CATCH_AT_MAX = 0.05;  // 들킬 확률: 호감도 0일 때 / 100일 때 (그 사이는 직선으로 감소)
-const catchChance = a => CATCH_AT_0 - (CATCH_AT_0-CATCH_AT_MAX)*clamp(a,0,MAX_AFF)/MAX_AFF;
+/* ───────── 난이도 ─────────
+   time=제한시간 배율 · pen=오답 시간 감점 배율 · fail=과제 실패 호감도 감소 배율 · cond=과로/금단 누적 배율
+   zone=휴식 순찰 안전구간 배율 · catch=사무실 수색 들킬 확률 배율 · lv=퍼즐 규모(단계) 보정. '보통'이 기존 밸런스. */
+const DIFFS = {
+  easy:  {name:'쉬움',   time:1.25, pen:.5,  fail:.5,  cond:.7,  zone:1.3, catch:.7,  lv:-1,
+          desc:'제한시간 +25% · 오답 감점 절반 · 퍼즐 규모 1단계 작게 · 실패 시 호감도 감소 절반 · 과로/금단 누적 30% 느림 · 순찰 안전구간 넓음 · 수색 들킬 확률 낮음'},
+  normal:{name:'보통',   time:1,    pen:1,   fail:1,   cond:1,   zone:1,   catch:1,   lv:0,
+          desc:'기본 밸런스'},
+  hard:  {name:'어려움', time:.8,   pen:1.5, fail:1.5, cond:1.3, zone:.8,  catch:1.2, lv:1,
+          desc:'제한시간 -20% · 오답 감점 1.5배 · 퍼즐 규모 1단계 크게 · 실패 시 호감도 감소 1.5배 · 과로/금단 누적 30% 빠름 · 순찰 안전구간 좁음 · 수색 들킬 확률 높음'}
+};
+const DIFF_KEYS = ['easy','normal','hard'];
+const D = () => DIFFS[S.dif] || DIFFS.normal;
+const penSec = n => Math.max(1, Math.round(n*D().pen));
+const catchChance = a => clamp((CATCH_AT_0 - (CATCH_AT_0-CATCH_AT_MAX)*clamp(a,0,MAX_AFF)/MAX_AFF)*D().catch, 0, .95);
 const SUS_CHAPTER = 2, SUS_AFF = 45;           // 비밀 루트: 이 챕터 이상의 면담 + 이 호감도 이상이면 이상한 낌새가 시작됨
 const ACCOMP_AFF = 75;                         // 공범 엔딩: 증거를 모은 뒤 이 호감도(우호) 이상이어야 니나가 동조를 받아들임
 const EVID_NEED = 2;                           // 밀고에 필요한 증거 수 (EVID 목록 길이 이하로)
@@ -769,7 +791,7 @@ const $ = s => document.querySelector(s);
 const rand = n => Math.floor(Math.random()*n);
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
 const KEY = 'lab-grow-v3', SEEN_KEY = 'lab-grow-seen';
-const def = () => ({aff:START_AFF,coins:0,round:0,ups:{coffee:0,paper:0,taste:0},end:'',talk:0,
+const def = () => ({dif:'normal',aff:START_AFF,coins:0,round:0,ups:{coffee:0,paper:0,taste:0},end:'',talk:0,
   w:10,f:0,smell:0,sus:0,evid:0,gifts:{},inv:{},giftCh:-1,moodDay:-1,mood:0,warned:false,wWarn:false,fWarn:false,cool:0});
 let S = def();
 try{
@@ -839,7 +861,7 @@ function mgShow(h,p,body,btns){
 }
 /* 교수 순찰 피하기: 구두 소리(막대)가 초록 구간에 들어왔을 때 숨기. 호감도가 높을수록 구간이 넓다 */
 function patrolGame(done){
-  let n=0,hides=0,active=false,t0=0,raf=0; const dur=1700, zw=.14+.12*S.aff/100, zs=.92-zw;
+  let n=0,hides=0,active=false,t0=0,raf=0; const dur=1700, zw=(.14+.12*S.aff/100)*D().zone, zs=.92-zw;
   const body='<div class="pbar"><i class="z" style="left:'+zs*100+'%;width:'+zw*100+'%"></i><i class="m" id="pm" style="left:0"></i></div><div id="pStep" style="text-align:center;margin-top:8px;font-size:18px;min-height:26px"></div>';
   const res=(ok,msg)=>{ active=false; cancelAnimationFrame(raf); if(ok)hides++; $('#pStep').textContent=msg; setTimeout(()=>{ if(n<2) run(); else { mg.hidden=true; done(hides); } },800); };
   const run=()=>{ n++; $('#mgP').textContent='순찰 '+n+' / 2 · 구두 소리가 가까워지면 초록 구간에서 숨으세요.'; t0=performance.now(); active=true;
@@ -1312,6 +1334,7 @@ function renderSlots(){
         +'<dl>'
         +'<dt>작성일시</dt><dd>'+d.t+'</dd>'
         +'<dt>진행 단계</dt><dd>챕터 '+chN+' · '+chTitle(chN)+(st.talk ? ' (면담 대기)' : '')+'</dd>'
+        +'<dt>난이도</dt><dd>'+(DIFFS[st.dif]||DIFFS.normal).name+'</dd>'
         +'<dt>처리 과제</dt><dd>'+st.round+'건</dd>'
         +'<dt>니나 호감도</dt><dd>'+Math.round(st.aff)+' / 100 ('+stageName(st.aff)+')</dd>'
         +'<dt>연구비</dt><dd>'+Math.floor(st.coins).toLocaleString()+'</dd>'
@@ -1587,6 +1610,7 @@ function updateLive(){
   $('#affTxt').textContent = Math.floor(S.aff)+' / '+MAX_AFF+' · '+stageName(S.aff);
   const bar = $('#affBar'); bar.style.width = S.aff+'%';
   bar.classList.toggle('danger', S.aff<WARN_AT);
+  $('#difName').textContent = D().name; $('#difBtn').disabled = resting;
   document.querySelectorAll('#home .stages span').forEach((el,i) => el.classList.toggle('on', i===stageIdx(S.aff)));
   $('#fTxt').textContent = Math.floor(S.f); $('#fBar').style.width = S.f+'%'; $('#fWrap').classList.toggle('hot', S.f>=70);
   $('#wTxt').textContent = Math.floor(S.w); $('#wBar').style.width = S.w+'%'; $('#wWrap').classList.toggle('hot', S.w>=70);
@@ -1620,7 +1644,7 @@ setInterval(() => {
   if(!home && !play && !shop) return;
   if(resting || !$('#ask').hidden) return;   // 휴식 미니게임·타이틀 확인창이 열려 있는 동안은 시간이 흐르지 않는다
   S.coins += income();
-  S.w = Math.min(100, S.w+.08); S.f = Math.min(100, S.f+.03); S.smell = Math.max(0, S.smell-.05);
+  S.w = Math.min(100, S.w+.08*D().cond); S.f = Math.min(100, S.f+.03*D().cond); S.smell = Math.max(0, S.smell-.05);
   if(home) updateLive();
   if(shop) $('#shopCoins').textContent = Math.floor(S.coins);
   checkWarnings();
@@ -1786,11 +1810,11 @@ function giveGift(id){
 let R = null, CALC = null;
 function startRound(){
   const type = S.round%3, lv = Math.floor(S.round/3);
-  const orig = TASKS[type].base - Math.min(lv,6);
+  const orig = Math.round((TASKS[type].base - Math.min(lv,6))*D().time);
   const base = Math.max(12, Math.round(orig*(1-timePen())));
   const total = base + S.ups.coffee*3;
-  R = {type, lv, total, left:total, last:performance.now(), done:false, tid:0, jt:0, lw:lvl(S.w), lf:lvl(S.f)};
-  $('#pTitle').textContent = '챕터 '+chapterOf()+' · '+TASKS[type].name+' ('+(S.round%3+1)+'/3)';
+  R = {type, lv, pl:Math.max(0,lv+D().lv), total, left:total, last:performance.now(), done:false, tid:0, jt:0, lw:lvl(S.w), lf:lvl(S.f)};
+  $('#pTitle').textContent = '챕터 '+chapterOf()+' · '+TASKS[type].name+' ('+(S.round%3+1)+'/3)'+(S.dif&&S.dif!=='normal' ? ' · '+D().name : '');
   $('#pHow').textContent = TASKS[type].how;
   const chips = [];
   if(R.lw>0) chips.push('금단 손떨림');
@@ -1824,6 +1848,7 @@ function updateTimer(){
 }
 function penalty(sec){
   if(!R||R.done) return;
+  sec = penSec(sec);
   R.left -= sec; updateTimer();
   const t = $('#tbar'); t.classList.remove('shake'); void t.offsetWidth; t.classList.add('shake');
   if(R.left<=0){ R.left=0; finish(false); }
@@ -1834,12 +1859,12 @@ function finish(win){
   const ratio = R.left/R.total;
   const grade = !win ? 'F' : ratio>=.7 ? 'S' : ratio>=.5 ? 'A+' : ratio>=.25 ? 'A' : 'B';
   const mult = {'S':1.8,'A+':1.5,'A':1.2,'B':1,'F':0}[grade];
-  const affGain = win ? GAIN*mult*(1+.1*S.ups.taste) : -FAIL_LOSS;
+  const affGain = win ? GAIN*mult*(1+.1*S.ups.taste) : -FAIL_LOSS*D().fail;
   const coinGain = win ? Math.round((8+R.lv*3)*mult) : 0;
   const before = S.aff;
   S.aff = clamp(S.aff+affGain,0,MAX_AFF);
   S.coins += coinGain;
-  S.f = Math.min(100,S.f+8); S.w = Math.min(100,S.w+6); S.smell = Math.max(0,S.smell-6);
+  S.f = Math.min(100,S.f+8*D().cond); S.w = Math.min(100,S.w+6*D().cond); S.smell = Math.max(0,S.smell-6);
   const name = TASKS[R.type].name;
   DX.grades[R.type+':'+grade] = true; dxSave();
   S.round++;
@@ -2019,7 +2044,7 @@ function showEnding(key){
 
 /* ───────── 퍼즐 1: 서류 정리(확인란 도장) ───────── */
 function buildStamps(stage){
-  const n = [3,3,4,4,5][Math.min(R.lv,4)], N = n*n;
+  const n = [3,3,4,4,5][Math.min(R.pl,4)], N = n*n;
   let target;
   do{ target = Array.from({length:N}, () => rand(4)); }while(new Set(target).size<3);
   let cur;
@@ -2078,7 +2103,7 @@ const FIELDS = [
   ['나트륨', () => String(132+rand(14))]
 ];
 function buildDiff(stage){
-  const rows = Math.min(12, 8+R.lv), k = Math.min(3+R.lv, 7);
+  const rows = Math.min(12, 8+R.pl), k = Math.min(3+R.pl, 7);
   const pick = FIELDS.slice().sort(() => Math.random()-.5).slice(0,rows);
   const L = pick.map(f => ({label:f[0], v:f[1]()}));
   const Rt = L.map(o => ({label:o.label, v:o.v}));
@@ -2100,7 +2125,7 @@ function buildDiff(stage){
       b.innerHTML = '<span>'+o.label+'</span><span>'+o.v+'</span>';
       b.addEventListener('click', () => {
         if(R.done || found.has(i)) return;
-        if(Math.random()<0.3*R.lw){ note('손이 떨려 빗나갔다 (-1초)'); penalty(1); return; }   // 금단 손떨림
+        if(Math.random()<0.3*R.lw){ note('손이 떨려 빗나갔다 (-'+penSec(1)+'초)'); penalty(1); return; }   // 금단 손떨림
         if(idx.has(i)){
           found.add(i);
           gL.children[i].classList.add('found'); gR.children[i].classList.add('found');
@@ -2122,7 +2147,7 @@ function buildDiff(stage){
 
 /* ───────── 퍼즐 3: 수치 합산(돋보기 + 계산기) ───────── */
 function buildMag(stage){
-  const lv = R.lv, want = Math.min(4+lv, 8), LR = Math.max(36, 56-lv*4);
+  const lv = R.pl, want = Math.min(4+lv, 8), LR = Math.max(36, 56-lv*4);
   stage.innerHTML = '<div class="row" style="margin-bottom:8px"><span class="lab" style="margin:0" id="mlab"></span><span class="count">합계 = ?</span></div>'+
     '<div class="field" id="field"><div class="layer base" id="base"></div><div class="layer lens" id="lens"></div><div class="ring" id="ring"></div></div>'+
     '<div class="calc"><div class="calc-disp"><div class="calc-expr" id="cexpr"></div><div class="calc-sum" id="csum">0</div></div><div class="calc-keys" id="ckeys"></div></div>'+
@@ -2182,7 +2207,7 @@ function buildMag(stage){
     if(R.done) return;
     if(!items.length){ $('#amsg').textContent = '찾은 숫자를 계산기에 먼저 눌러 넣으세요.'; return; }
     if(total()===sum) finish(true);
-    else{ $('#amsg').textContent = '합계가 달라요. 놓친 숫자가 없는지 돋보기로 다시 훑어보세요. (-3초)'; penalty(3); }
+    else{ $('#amsg').textContent = '합계가 달라요. 놓친 숫자가 없는지 돋보기로 다시 훑어보세요. (-'+penSec(3)+'초)'; penalty(3); }
   }
   function press(k){
     if(R.done) return;
@@ -2211,7 +2236,7 @@ $('#again').addEventListener('click', () => { if(S.end) showEnding(); else if(S.
 $('#tEnd').addEventListener('click', () => { if(S.end) showEnding(); else { renderHome(); show('home'); } });
 $('#quit').addEventListener('click', () => finish(false));
 $('#toHome').addEventListener('click', () => { if(S.end){ showEnding(); return; } renderHome(); show('home'); });
-$('#restart').addEventListener('click', () => { S = def(); save(); renderHome(); show('home'); });
+$('#restart').addEventListener('click', () => { const keep = S.dif; S = def(); S.dif = keep; save(); renderHome(); show('home'); });
 $('#rest').addEventListener('click', startRest);
 $('#toShop').addEventListener('click', () => { if(resting) return; shopMsg = ''; shopWarn = false; renderShop(); show('shop'); });
 $('#shopBack').addEventListener('click', () => { if(S.end){ showEnding(); return; } renderHome(); show('home'); });
@@ -2584,12 +2609,26 @@ $('#exBagBtn').addEventListener('click',()=>exBag());
 $('#exShopBtn').addEventListener('click',()=>exShop());
 /* ───────── 타이틀로 이동 (확인 창) ───────── */
 function askBox(h,txt,btns){
+  const oi=$('#difInfo'); if(oi) oi.remove();
   $('#askH').textContent=h; $('#askTxt').textContent=txt;
   const box=$('#askBtns'); box.innerHTML='';
   btns.forEach(([t,f,cls])=>{ const x=document.createElement('button'); x.className='btn'+(cls?' '+cls:''); x.textContent=t; x.addEventListener('click',f); box.appendChild(x); });
   $('#ask').hidden=false; if(box.firstChild) box.firstChild.focus();
 }
-function askClose(){ $('#ask').hidden=true; }
+function askClose(){ $('#ask').hidden=true; const oi=$('#difInfo'); if(oi) oi.remove(); }
+/* 난이도 선택창: onPick(key) 호출. 취소 버튼은 onCancel이 있을 때만 */
+function askDiff(title, txt, onPick, onCancel){
+  const btns = DIFF_KEYS.map(k => [DIFFS[k].name+(k===S.dif ? ' ✓' : ''), () => { askClose(); onPick(k); }]);
+  if(onCancel) btns.push(['취소', () => { askClose(); onCancel(); }, 'ghost']);
+  askBox(title, txt, btns);
+  const info = document.createElement('div'); info.id = 'difInfo'; info.className = 'difinfo';
+  DIFF_KEYS.forEach(k => { const d = document.createElement('div'); if(k===S.dif) d.className = 'cur'; const b = document.createElement('b'); b.textContent = DIFFS[k].name; d.appendChild(b); d.appendChild(document.createTextNode(' — '+DIFFS[k].desc)); info.appendChild(d); });
+  $('#askTxt').insertAdjacentElement('afterend', info);
+}
+$('#difBtn').addEventListener('click', () => {
+  if(resting || S.end) return;
+  askDiff('난이도 변경', '다음 과제부터 적용돼요. 이미 진행 중인 호감도·컨디션은 그대로예요.', k => { S.dif = k; save(); renderHome(); }, () => {});
+});
 function goTitle(msg){ askClose(); save(); showTitle(); if(msg) pushWarn(msg,'저장 완료'); }
 function askSlots(){
   const btns=[];
@@ -2726,7 +2765,7 @@ function showTitle(){
 setNina($('#ttlProf'), 'neutral');
   $('#ttlInfo').textContent = '엔딩 '+seen.length+' / '+Object.keys(ENDINGS).length+' · 업적 '+ACH.filter(a => DX.ach[a.id]).length+' / '+ACH.length;
   exTitle(); $('#ttlCont').hidden = !has;
-  $('#ttlCont').textContent = S.end ? '엔딩 보기' : '이어하기 · 챕터 '+(S.talk||chapterOf());
+  $('#ttlCont').textContent = S.end ? '엔딩 보기' : '이어하기 · 챕터 '+(S.talk||chapterOf())+' · '+D().name;
   $('#ttlNew').textContent = '새로 시작';
   show('title');
 }
@@ -2734,7 +2773,7 @@ $('#ttlCont').addEventListener('click', () => { if(S.end){ showEnding(); } else 
 $('#ttlNew').addEventListener('click', () => {
   let has = false; try{ has = localStorage.getItem(KEY)!==null; }catch(e){}
   if(has && !newArm){ newArm = true; $('#ttlNew').textContent = '정말 처음부터? 진행 중인 기록이 사라져요 (한 번 더)'; return; }
-  S = def(); save(); renderHome(); show('home');
+  askDiff('난이도 선택', '언제든 홈 화면에서 바꿀 수 있어요. (보통이 기본 밸런스)', k => { S = def(); S.dif = k; save(); renderHome(); show('home'); }, () => { showTitle(); });
 });
 $('#ttlSaves').addEventListener('click', () => { slotPend = null; slotMsg = ''; renderSlots(); show('saves'); });
 /* 방문자 한마디: 구글 폼으로 받은 글 중 소개할 글을 여기에 추가(이름 n, 내용 m). 비어 있으면 버튼이 바로 폼으로 연결됨 */
